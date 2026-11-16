@@ -1,11 +1,10 @@
-from random import sample
-from turtle import pd
 from matplotlib import pyplot as plt
 from sklearn.metrics import accuracy_score
 from torch import nn
 import torch
 from torch.utils.data import DataLoader, Dataset
 import numpy as np
+import pandas as pd
 from protgen.data import ProteinDataset
 
 class ContextWindowDataset(Dataset):
@@ -29,6 +28,25 @@ class ContextWindowDataset(Dataset):
         context, target = self.samples[index]
         return torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
 
+@torch.no_grad()
+def sample(model, dataset, n=500, context_size=3, temperature=1.0, max_len=127):
+    PAD, BOS, EOS = 0, 1, 2
+    model.eval()
+    context = torch.tensor([[PAD] * (context_size - 1) + [BOS]] * n)
+    out = []
+    finished = torch.zeros(n, dtype=torch.bool)
+    for _ in range(max_len + 1):
+        logits = model(context) / temperature
+        logits[:, [PAD, BOS]] = float("-inf")
+        nxt = torch.multinomial(torch.softmax(logits, dim=-1), 1).squeeze(1)
+        nxt[finished] = PAD
+        out.append(nxt)
+        finished |= nxt == EOS
+        context = torch.cat([context[:, 1:], nxt[:, None]], dim=1)
+        if finished.all():
+            break
+    out = torch.stack(out, dim=1)
+    return [dataset.decode(row) for row in out]
 
 class MLP(nn.Module):
     def __init__(self, vocab_size, context_size=3, emb_dim=16, hidden_dim=128):
